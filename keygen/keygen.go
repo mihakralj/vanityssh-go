@@ -109,12 +109,15 @@ return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))
 //   - Each goroutine owns a ChaCha8 PRNG seeded from crypto/rand at startup,
 //     eliminating syscall and lock contention on the kernel CSPRNG.
 //   - ed25519.NewKeyFromSeed is used directly instead of ed25519.GenerateKey
-//     so we control where the entropy comes from (and avoid an extra alloc).
-//   - The wire-format buffer, base64 buffers, and seed array are pre-allocated
-//     and reused; the hot loop performs zero heap allocations per candidate
-//     other than the (unavoidable) 64-byte private-key slice that
-//     NewKeyFromSeed returns. With GOGC tuned via GOMEMLIMIT this is
-//     effectively free.
+//     to keep entropy under our control and skip an extra allocation. We
+//     deliberately do NOT call into filippo.io/edwards25519 directly: stdlib's
+//     internal edwards25519 ships architecture-specific assembly (notably
+//     arm64 and amd64 ADX/MULX) that the external module does not, so
+//     "saving" the PrivateKey allocation by inlining the curve math actually
+//     loses ~10× throughput on platforms where the asm path applies.
+//   - Wire-format buffer, base64 buffers, and seed array are pre-allocated
+//     and reused; the hot loop allocates only the 64-byte PrivateKey slice
+//     that NewKeyFromSeed returns.
 //   - Counter updates are batched (flushInterval) to avoid cache-line
 //     contention on the shared atomic.
 func FindKeys(ctx context.Context, opts Options, results chan<- Result) error {
@@ -133,14 +136,6 @@ fpBuf := make([]byte, base64.StdEncoding.EncodedLen(sha256.Size))
 rng := newWorkerRNG()
 var seed [32]byte
 
-// Optional literal-prefix fast path. regexp.LiteralPrefix returns the
-// shared literal prefix that any match of the regex must begin with. If
-// the regex is anchored at the start (or matches anywhere a literal must
-// appear) we can pre-compare bytes before invoking the regex engine.
-//
-// Even if the prefix is short or empty, Go's regex engine already does
-// internal Boyer-Moore prefix scanning, so this is a small extra win
-// rather than a huge one — but it's free.
 litPrefix, _ := opts.Regex.LiteralPrefix()
 litPrefixBytes := []byte(litPrefix)
 
@@ -158,8 +153,7 @@ return nil
 }
 
 // Generate a 32-byte seed from our local PRNG and derive the ed25519
-// keypair. NewKeyFromSeed performs the SHA-512 expansion and scalar
-// multiplication — the actual cost — but does not touch the OS RNG.
+// keypair via stdlib (which uses arch-specific asm internally).
 fillSeed(rng, &seed)
 privKey := ed25519.NewKeyFromSeed(seed[:])
 pubKey := privKey[32:] // ed25519.PrivateKey layout: seed (32) || pubkey (32)
