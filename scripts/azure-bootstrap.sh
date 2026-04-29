@@ -174,6 +174,30 @@ log "building tuned Linux/amd64 binary"
 GOOS=linux GOARCH=amd64 GOAMD64="$GOAMD64_LEVEL" \
     "$GO_BIN" build -trimpath -ldflags "-s -w" -o vanityssh-go-linux-amd64 .
 
+# Optional PGO step: --pgo (or VANITYSSH_PGO=1) runs the benchmark, captures a
+# CPU profile, and rebuilds with -pgo=. Adds ~30-90s to the bootstrap but
+# yields 5-15% extra throughput. Skip on a constrained VM where you just want
+# a quick build.
+DO_PGO=0
+for arg in "$@"; do
+    case "$arg" in
+        --pgo|-p) DO_PGO=1 ;;
+    esac
+done
+if [[ "${VANITYSSH_PGO:-0}" == "1" ]]; then DO_PGO=1; fi
+
+if [[ "$DO_PGO" == "1" ]]; then
+    log "PGO step: capturing CPU profile (this takes ~30-90s)"
+    "$GO_BIN" test -run='^$' -bench=BenchmarkFindKeys -benchtime=5x \
+        -cpuprofile=keygen.pprof ./keygen/
+    cp keygen.pprof default.pgo
+    log "rebuilding with -pgo=default.pgo"
+    GOOS=linux GOARCH=amd64 GOAMD64="$GOAMD64_LEVEL" \
+        "$GO_BIN" build -trimpath -pgo=default.pgo -ldflags "-s -w" \
+        -o vanityssh-go-linux-amd64 .
+    log "PGO build complete (profile: $(wc -c < default.pgo) bytes)"
+fi
+
 # Symlink for convenience: ./vanityssh
 ln -sf vanityssh-go-linux-amd64 vanityssh
 
@@ -203,6 +227,11 @@ cat <<EOF
 ║  Or use the Makefile target:                                       ║
 ║    make run-azure REGEX='<pattern>'                                ║
 ║                                                                    ║
-║  For multi-NUMA boxes (≥64 vCPU), see PERFORMANCE.md.              ║
+║  Multi-NUMA boxes (≥64 vCPU): NUMA-pinned for +5-10% throughput:   ║
+║    ./scripts/run-numa.sh '<regex>' -c                              ║
+║                                                                    ║
+║  Profile-Guided Optimization (+5-15% extra throughput):            ║
+║    make pgo                                                        ║
+║  …or re-run this script with --pgo to do it now.                   ║
 ╚════════════════════════════════════════════════════════════════════╝
 EOF

@@ -37,9 +37,19 @@ bench-cpu:
 	go test -run=^$$ -bench=BenchmarkFindKeys -benchtime=5x \
 		-cpuprofile=keygen.pprof ./keygen/
 
+# Build a PGO-tuned production binary in the same shape as build-fast.
+# Workflow: bench captures a CPU profile representative of the hot loop,
+# we rename it to default.pgo (Go's auto-detected default), then rebuild
+# the Linux/amd64 binary with GOAMD64=v3 and -pgo=auto. Typical extra
+# speedup: 5-15% on top of build-fast.
 pgo: bench-cpu
 	cp keygen.pprof default.pgo
-	go build -trimpath -pgo=default.pgo ./...
+	GOOS=linux GOARCH=amd64 GOAMD64=v3 \
+	go build -trimpath -pgo=default.pgo -ldflags "-s -w" \
+		-o vanityssh-go-linux-amd64 .
+	@echo
+	@echo "PGO build complete: vanityssh-go-linux-amd64"
+	@echo "Profile used: default.pgo ($$(wc -c < default.pgo) bytes)"
 
 clean:
 	rm -f vanityssh-go vanityssh-go-linux-amd64 vanityssh-go-linux-amd64-v4 \
