@@ -1,5 +1,12 @@
 vanityssh-go
 vanityssh
+vanityssh-go-linux-amd64
+vanityssh-go-linux-amd64-v4
 id_ed25519
 id_ed25519.pub
 dist/
+keygen.pprof
+default.pgo
+
+# Ignore insiders AI rules
+.github/instructions/codacy.instructions.md

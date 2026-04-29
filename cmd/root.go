@@ -92,7 +92,10 @@ func run(_ *cobra.Command, args []string) error {
 		Fingerprint: flagFingerprint,
 	}
 
-	results := make(chan keygen.Result, numJobs)
+	// Generously sized so a flurry of matches in --continuous mode never
+// stalls workers. Each Result is small (a few hundred bytes) so this
+// costs ~tens of KB even with 256 workers.
+results := make(chan keygen.Result, numJobs*16)
 	g, gctx := errgroup.WithContext(ctx)
 
 	// Launch workers
